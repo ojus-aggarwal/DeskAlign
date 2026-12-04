@@ -1,0 +1,8 @@
+Flask>=3.0,<4
+pyserial>=3.5
+opencv-python
+mediapipe==0.10.21
+numpy<2
+joblib
+pandas
+scikit-learn==1.9.1

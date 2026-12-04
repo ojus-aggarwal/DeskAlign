@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskAlign | Multimodal Posture Monitor</title>
+<style>
+:root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#172033;background:#f4f7fb}
+*{box-sizing:border-box}body{margin:0;padding:28px 16px}
+main{max-width:1120px;margin:auto}.top{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}
+h1{margin:0;font-size:28px}.sub{color:#64748b;margin:7px 0 22px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.card{background:white;border:1px solid #e2e8f0;border-radius:16px;padding:20px;box-shadow:0 4px 16px #0f172a08}
+.card h2{font-size:17px;margin:0 0 14px}.status{font-size:23px;font-weight:750;margin:8px 0}
+.muted{color:#64748b;font-size:13px;line-height:1.5;min-height:38px}
+button{border:0;border-radius:10px;padding:10px 15px;font-weight:650;cursor:pointer;margin:5px 5px 0 0}
+.on{background:#166534;color:white}.off{background:#b91c1c;color:white}.neutral{background:#e2e8f0;color:#172033}
+.pill{display:inline-block;border-radius:99px;padding:5px 10px;background:#e2e8f0;font-size:12px;font-weight:700}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+.metric{background:#f8fafc;padding:14px;border-radius:12px}.metric strong{display:block;font-size:20px;margin-top:4px}
+.wide{margin-top:16px}.reason{font-size:14px;line-height:1.5}
+ul{padding-left:20px;margin-bottom:0}li{margin:7px 0;font-size:13px}
+#message{margin:12px 0;color:#475569;font-size:13px;min-height:18px}
+.sound-row{display:flex;align-items:center;gap:10px;margin:0 0 16px;flex-wrap:wrap}
+.sound-state{font-size:13px;color:#64748b}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<div class="top"><div><h1>DeskAlign</h1><div class="sub">Multimodal posture monitoring dashboard</div></div><span class="pill" id="overall-pill">WAITING</span></div>
+<div class="sound-row">
+<button class="neutral" id="sound-button" onclick="toggleSound()">Enable sound</button>
+<span class="sound-state" id="sound-state">Sound alerts are disabled.</span>
+</div>
+<div class="grid">
+<section class="card">
+<h2>Webcam model</h2><span class="pill" id="webcam-pill">OFF</span>
+<div class="status" id="webcam-status">DISABLED</div><div class="muted" id="webcam-reason">Webcam is OFF</div>
+<button class="on" onclick="control('webcam','start')">Turn ON</button>
+<button class="off" onclick="control('webcam','stop')">Turn OFF</button>
+<button class="neutral" onclick="control('webcam','calibrate')">Recalibrate</button>
+</section>
+<section class="card">
+<h2>FSR sensor model</h2><span class="pill" id="fsr-pill">OFF</span>
+<div class="status" id="fsr-status">DISABLED</div>
+<div class="muted" id="fsr-reason">FSR sensor is OFF</div>
+<div class="muted" id="fsr-confidence" style="min-height:18px">Confidence: —</div>
+<button class="on" onclick="control('fsr','start')">Turn ON</button>
+<button class="off" onclick="control('fsr','stop')">Turn OFF</button>
+<div class="muted" style="margin-top:12px">Bluetooth port: configured as COM7 by default. Change DESKALIGN_FSR_PORT if needed.</div>
+</section>
+<section class="card">
+<h2>Combined posture</h2><span class="pill" id="fusion-mode">NO_VALID_INPUT</span>
+<div class="status" id="combined-status">UNKNOWN</div><div class="muted reason" id="combined-reason">Waiting for model predictions.</div>
+</section>
+</div>
+<section class="card wide">
+<h2>Synchronization and input latency</h2>
+<div class="metrics">
+<div class="metric"><span class="muted">Webcam prediction age</span><strong id="webcam-age">—</strong></div>
+<div class="metric"><span class="muted">FSR reading age</span><strong id="fsr-age">—</strong></div>
+<div class="metric"><span class="muted">Difference between timestamps</span><strong id="delta-age">—</strong></div>
+</div>
+<p class="muted" id="sync-note" style="margin-top:12px">Preferred timestamp difference: 150 ms. Maximum fusion window: 300 ms. FSR age starts when the serial line reaches the computer; it does not measure sensor-to-computer transport delay.</p>
+</section>
+<section class="card wide">
+<h2>Latest sensor readings</h2>
+<div class="reason" id="fsr-readings">FSR readings: —</div>
+<div class="reason" id="fsr-ratios">FSR ratios: —</div>
+</section>
+<section class="card wide">
+<h2>Recent posture alerts</h2><ul id="alerts"><li>No alerts yet.</li></ul>
+</section>
+<div id="message" role="status"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let audioContext = null;
+let soundEnabled = false;
+let previousCombinedStatus = null;
+
+function playBeep(testOnly=false){
+  if(!audioContext || audioContext.state !== 'running') return;
+  const now = audioContext.currentTime;
+  const tones = testOnly ? [{hz:880,start:0,duration:0.14}] : [
+    {hz:880,start:0,duration:0.16},
+    {hz:660,start:0.22,duration:0.20}
+  ];
+  for(const tone of tones){
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(tone.hz, now + tone.start);
+    gain.gain.setValueAtTime(0.0001, now + tone.start);
+    gain.gain.exponentialRampToValueAtTime(0.22, now + tone.start + 0.015);
+    gain.gain.setValueAtTime(0.22, now + tone.start + tone.duration - 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.duration);
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(now + tone.start);
+    oscillator.stop(now + tone.start + tone.duration);
+  }
+}
+
+async function toggleSound(){
+  if(soundEnabled){
+    soundEnabled = false;
+    $('sound-button').textContent = 'Enable sound';
+    $('sound-state').textContent = 'Sound alerts are disabled. No posture beeps will play.';
+    return;
+  }
+  try{
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if(!AudioCtx) throw new Error('Web Audio is not supported by this browser');
+    if(!audioContext) audioContext = new AudioCtx();
+    await audioContext.resume();
+    soundEnabled = true;
+    $('sound-button').textContent = 'Disable sound';
+    $('sound-state').textContent = 'Sound alerts are enabled. A test beep should have played.';
+    playBeep(true);
+  }catch(e){
+    soundEnabled = false;
+    $('sound-button').textContent = 'Enable sound';
+    $('sound-state').textContent = 'Could not enable sound: ' + e.message;
+  }
+}
+
+async function control(sensor, action){
+  $('message').textContent='Sending command…';
+  try{
+    const r=await fetch(`/api/${sensor}/${action}`,{method:'POST'});
+    const data=await r.json();
+    $('message').textContent=data.message || 'Command completed';
+    await refresh();
+  }catch(e){$('message').textContent='Could not contact dashboard: '+e}
+}
+function fmtMs(v){return v===null||v===undefined?'—':`${Math.round(v)} ms`}
+function setPill(id,text){$(id).textContent=text}
+async function refresh(){
+ try{
+  const d=await (await fetch('/api/status',{cache:'no-store'})).json();
+  const w=d.webcam, f=d.fsr, c=d.combined;
+  $('webcam-status').textContent=w.status;
+  $('webcam-reason').textContent=w.reason||'';
+  setPill('webcam-pill',d.controls.webcam_enabled?'ON':'OFF');
+  $('fsr-status').textContent=f.posture_status || f.prediction_status || 'UNKNOWN';
+  const fsrConnection = f.connection_status || f.status || 'UNKNOWN';
+  const fsrReason = f.prediction_reason || f.reason || '';
+  $('fsr-reason').textContent=`Connection: ${fsrConnection}. ${fsrReason}`;
+  $('fsr-confidence').textContent=`Model confidence: ${f.confidence===null || f.confidence===undefined ? '—' : f.confidence + '%'}`;
+  setPill('fsr-pill',d.controls.fsr_enabled?'ON':'OFF');
+  $('combined-status').textContent=c.status;
+  $('combined-reason').textContent=c.reason;
+  // Beep only when the combined state newly enters INCORRECT, not on every poll.
+  if(previousCombinedStatus !== null && c.status === 'INCORRECT' && previousCombinedStatus !== 'INCORRECT' && soundEnabled){
+    playBeep(false);
+  }
+  previousCombinedStatus = c.status;
+  setPill('overall-pill',c.status);
+  setPill('fusion-mode',c.mode);
+  $('webcam-age').textContent=fmtMs(c.webcam_age_ms);
+  $('fsr-age').textContent=fmtMs(c.fsr_age_ms);
+  $('delta-age').textContent=fmtMs(c.timestamp_delta_ms);
+  if(c.synchronized){
+    const quality = c.sync_quality === 'GOOD'
+      ? 'GOOD synchronization'
+      : 'DEGRADED synchronization';
+    $('sync-note').textContent=`${quality}. Preferred difference: ${c.preferred_sync_ms} ms; maximum fusion window: ${c.sync_window_ms} ms. ${c.reason}`;
+  }else{
+    $('sync-note').textContent=`Not currently fusing two synchronized predictions. Preferred difference: ${c.preferred_sync_ms ?? 150} ms; maximum fusion window: ${c.sync_window_ms ?? 300} ms. ${c.reason}`;
+  }
+  $('fsr-readings').textContent='FSR readings: '+(f.readings||[]).join(', ');
+  $('fsr-ratios').textContent='FSR ratios: '+(f.ratios||[]).map(x=>Number(x).toFixed(3)).join(', ');
+  const list=$('alerts');list.innerHTML='';
+  if(!d.alerts.length){list.innerHTML='<li>No alerts yet.</li>'}
+  else d.alerts.forEach(a=>{const li=document.createElement('li');li.textContent=`${a.time} — ${a.reason}`;list.appendChild(li)});
+ }catch(e){$('message').textContent='Dashboard status update failed: '+e}
+}
+refresh();setInterval(refresh,500);
+</script></body></html>

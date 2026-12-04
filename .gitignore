@@ -1,0 +1,39 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+
+# Temporary files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Backups
+*_backup.py
+*.bak
+
+# Generated reports
+*.aux
+*.log
+*.out
+*.toc
+
+# Large generated model (regenerate using train_model.py)
+deskalign_fsr_model.pkl
